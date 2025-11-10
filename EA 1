@@ -1,0 +1,1879 @@
+//+------------------------------------------------------------------+
+//|    EA_Multi_Smart_Breakout_AI_v1.0 - AI PATTERN DETECTOR           |
+//|    Support/Resistance + Price Action + Volume + Multi-Timeframe    |
+//|    Compatible: XAUUSD, BTCUSD, ETHUSD, and other instruments     |
+//+------------------------------------------------------------------+
+#property copyright "Smart Breakout AI System"
+#property version  "1.03" // <<< PERBAIKAN: Versi update
+#property strict
+
+#include <Trade\Trade.mqh>
+
+//--- Symbol Configuration (AUTO-DETECT)
+input group "🎯 Symbol Configuration"
+input bool Auto_Detect_Symbol = true;          // Auto detect symbol settings
+input double Manual_Point_Multiplier = 1.0;    // Manual point multiplier (if needed)
+
+//--- Timeframes
+input ENUM_TIMEFRAMES SignalTimeframe = PERIOD_M15;   // Timeframe untuk signal
+input ENUM_TIMEFRAMES ConfirmTimeframe = PERIOD_M5;   // Timeframe untuk konfirmasi
+
+//--- AI Strategy Selection
+input group "🤖 AI Strategy Selection"
+input bool Enable_Breakout_Strategy = true;        // [1] Support/Resistance Breakout
+input bool Enable_PriceAction_Strategy = true;     // [2] Price Action Patterns
+input bool Enable_Volume_Confirmation = true;      // [3] Volume Confirmation
+input bool Enable_MultiTimeframe_Filter = true;    // [4] Multi-Timeframe Analysis
+input bool Enable_Trend_Filter = true;             // [5] Trend Filter (EMA)
+
+//--- Support/Resistance Detection
+input group "📊 Support/Resistance Settings"
+input int SR_LookbackBars = 50;           // Bars untuk deteksi S/R
+input int SR_TouchTolerance_Pips = 20;    // Tolerance touch (pips)
+input int MinTouchCount = 2;              // Min berapa kali touch S/R
+input int Breakout_ConfirmPips = 30;      // Pips konfirmasi breakout
+input bool Use_Dynamic_SR = true;         // Dynamic S/R adjustment
+
+//--- Price Action Patterns
+input group "🕯️ Price Action Patterns"
+input bool Detect_Engulfing = true;       // Detect Bullish/Bearish Engulfing
+input bool Detect_PinBar = true;          // Detect Pin Bar Rejection
+input bool Detect_InsideBar = true;       // Detect Inside Bar
+input bool Detect_Doji = true;            // Detect Doji (Indecision)
+input double PinBar_WickRatio = 2.0;      // Pin bar wick/body ratio
+input double Engulfing_MinBodyRatio = 0.6;  // Engulfing body ratio
+
+//--- Volume Analysis
+input group "📈 Volume Confirmation"
+input int Volume_LookbackPeriod = 20;     // Period untuk avg volume
+input double Volume_SpikeMultiplier = 1.5;  // Volume spike = avg x multiplier
+input double Volume_MinMultiplier = 1.2;    // Min volume untuk entry
+
+//--- Trend Filter
+input group "📉 Trend Filter (EMA)"
+input int Fast_EMA_Period = 20;           // Fast EMA
+input int Slow_EMA_Period = 50;           // Slow EMA
+input bool Only_Trade_With_Trend = false;   // Entry searah trend saja
+input int Trend_Strength_Pips = 50;       // Min distance EMA (pips)
+
+//--- Multi-Timeframe Confirmation
+input group "⏰ Multi-Timeframe Settings"
+input ENUM_TIMEFRAMES MTF_Higher_TF = PERIOD_H1;    // Higher timeframe untuk filter
+input bool Require_MTF_Alignment = true;      // Require trend alignment MTF
+input int MTF_Lookback = 5;               // Bars untuk analisa MTF
+
+//--- Entry Settings
+input group "🎯 Entry Management"
+input double BaseLotSize = 0.05;
+input int MagicNumber = 999888;
+input int MaxOpenPositions = 3;
+input int MinBarsBetweenEntry = 3;        // Min bars antara entry
+input bool AllowHedging = true;           // Allow BUY & SELL bersamaan
+
+//--- Risk Management
+input group "🛡️ Risk Management"
+input bool UseDynamicSL = true;           // SL based on ATR
+input double ATR_SL_Multiplier = 2.0;     // ATR x multiplier untuk SL
+input int Manual_SL_Pips = 150;           // Manual SL (pips)
+input bool UseDynamicTP = true;           // TP based on ATR
+input double ATR_TP_Multiplier = 3.0;     // ATR x multiplier untuk TP
+input int Manual_TP_Pips = 300;           // Manual TP (pips)
+input double RiskRewardRatio = 1.5;       // Min R/R ratio
+
+//--- Advanced Filters
+input group "🔍 Advanced Filters"
+input bool UseSpreadFilter = true;
+input int MaxSpread_Pips = 40;            // Max spread (pips)
+input bool UseATRFilter = true;
+input double MinATR_Value = 0.3;          // Min ATR value
+input bool UseTimeFilter = true;
+input int StartHour = 2;
+input int EndHour = 22;
+
+//--- Trailing & Break Even
+input group "🔥 Trailing Stop & Break Even"
+input bool ManageManualTrades = true;     // Adopsi & Kelola Trade Manual (Magic=0)?
+input bool EnableTrailing = true;
+input int TrailingActivationPips = 100;   // Kapan trailing aktif (pips)
+input int TrailingStopPips = 150;         // Jarak trailing (pips)
+input int TrailingStepPips = 40;          // Step update (pips)
+input bool EnableBreakEven = true;
+input int BreakEvenActivation = 30;      // Activation (pips)
+input int BreakEvenOffset = 20;           // Offset (pips)
+
+//--- Display
+input group "📺 Display & Debug"
+input bool ShowInfoPanel = true;
+input bool ShowSRLevels = true;           // Draw S/R lines
+input bool ShowSRZones = true;            // Draw S/R zones (rectangles)
+input int SRZoneThickness_Pips = 10;       // Zone thickness (pips)
+input bool ShowSRLabels = true;           // Show labels on S/R
+input bool ShowSRStrength = true;         // Color by strength
+input int MaxSRLinesToShow = 10;          // Max S/R lines to display
+input bool ShowSignalArrows = true;       // Show entry arrows
+input bool PrintDebugInfo = false;         // Print ke Experts tab
+
+//--- GLOBAL ADJUSTED VARIABLES (SHADOW VARIABLES)
+int adj_SR_LookbackBars;
+int adj_SR_TouchTolerance_Pips;
+int adj_Breakout_ConfirmPips;
+int adj_Trend_Strength_Pips;
+int adj_Manual_SL_Pips;
+int adj_Manual_TP_Pips;
+int adj_MaxSpread_Pips;
+int adj_TrailingActivationPips;
+int adj_TrailingStopPips;
+int adj_TrailingStepPips;
+int adj_BreakEvenActivation;
+int adj_BreakEvenOffset;
+int adj_SRZoneThickness_Pips;
+
+//--- Global Variables
+CTrade trade;
+int handleATR, handleEMA_Fast, handleEMA_Slow;
+
+// <<< PERBAIKAN: Dashboard Handle Analisa Manual (EMA 50)
+int hMA50_M1, hMA50_M5, hMA50_M15, hMA50_M30, hMA50_H1;
+
+double atrValue[], emaFast[], emaSlow[];
+MqlTick lastTick;
+datetime lastEntryTime = 0;
+
+// Symbol-specific variables
+double pipMultiplier = 1.0;
+double pipValue = 0.0001;  // Default for forex
+string symbolType = "UNKNOWN";
+int symbolDigits = 5;
+
+// Notification system
+datetime lastNotificationTime = 0;
+int notificationIntervalSeconds = 5;
+
+struct SRLevel {
+    double price;
+    int touchCount;
+    string type;
+    datetime lastTouch;
+    double strength;
+    bool isActive;
+    datetime createdTime;
+};
+SRLevel srLevels[];
+datetime lastSRUpdate = 0;
+
+struct SignalInfo {
+    string signalType;
+    double entryPrice;
+    double sl;
+    double tp;
+    int confidence;
+    string reason;
+};
+
+//+------------------------------------------------------------------+
+int OnInit()
+{
+    // Auto-detect symbol configuration
+    if(Auto_Detect_Symbol)
+    {
+        DetectSymbolType();
+    }
+    else
+    {
+        pipMultiplier = Manual_Point_Multiplier;
+        pipValue = _Point * pipMultiplier;
+    }
+    
+    // Panggil fungsi auto-adjust setting DI SINI
+    AdjustSettingsForSymbol();
+    
+    symbolDigits = (int)SymbolInfoInteger(_Symbol, SYMBOL_DIGITS);
+    
+    // Inisialisasi Indikator EA
+    handleATR = iATR(_Symbol, SignalTimeframe, 14);
+    handleEMA_Fast = iMA(_Symbol, SignalTimeframe, Fast_EMA_Period, 0, MODE_EMA, PRICE_CLOSE);
+    handleEMA_Slow = iMA(_Symbol, SignalTimeframe, Slow_EMA_Period, 0, MODE_EMA, PRICE_CLOSE);
+    
+    // <<< PERBAIKAN: Inisialisasi EMA 50 untuk Dashboard
+    Print("   Inisialisasi Dashboard Analisa EMA 50...");
+    hMA50_M1   = iMA(_Symbol, PERIOD_M1,   50, 0, MODE_EMA, PRICE_CLOSE);
+    hMA50_M5   = iMA(_Symbol, PERIOD_M5,   50, 0, MODE_EMA, PRICE_CLOSE);
+    hMA50_M15  = iMA(_Symbol, PERIOD_M15,  50, 0, MODE_EMA, PRICE_CLOSE);
+    hMA50_M30  = iMA(_Symbol, PERIOD_M30,  50, 0, MODE_EMA, PRICE_CLOSE);
+    hMA50_H1   = iMA(_Symbol, PERIOD_H1,   50, 0, MODE_EMA, PRICE_CLOSE);
+
+    // Cek semua handle
+    if(handleATR == INVALID_HANDLE || handleEMA_Fast == INVALID_HANDLE || 
+       handleEMA_Slow == INVALID_HANDLE || hMA50_M1 == INVALID_HANDLE || hMA50_H1 == INVALID_HANDLE) // <<< PERBAIKAN
+    {
+        Print("❌ Error creating indicators");
+        return(INIT_FAILED);
+    }
+    
+    ArraySetAsSeries(atrValue, true);
+    ArraySetAsSeries(emaFast, true);
+    ArraySetAsSeries(emaSlow, true);
+    
+    trade.SetExpertMagicNumber(MagicNumber);
+    trade.SetDeviationInPoints(30);
+    trade.SetTypeFilling(ORDER_FILLING_FOK);
+    
+    ArrayResize(srLevels, 0);
+    
+    Print("════════════════════════════════════════════════");
+    Print("🤖 EA SMART BREAKOUT AI v1.03 (ANALYSIS DB) STARTED"); // <<< PERBAIKAN
+    Print("════════════════════════════════════════════════");
+    Print("🎯 Symbol: ", _Symbol);
+    Print("📊 Type: ", symbolType);
+    Print("🔢 Digits: ", symbolDigits);
+    Print("📏 Pip Value: ", DoubleToString(pipValue, symbolDigits));
+    Print("⚖️ Pip Multiplier: ", pipMultiplier);
+    Print("════════════════════════════════════════════════");
+    Print("📊 Strategies Enabled:");
+    Print("   [1] Breakout: ", Enable_Breakout_Strategy ? "✅" : "❌");
+    Print("   [2] Price Action: ", Enable_PriceAction_Strategy ? "✅" : "❌");
+    Print("   [3] Volume Confirm: ", Enable_Volume_Confirmation ? "✅" : "❌");
+    Print("   [4] Multi-Timeframe: ", Enable_MultiTimeframe_Filter ? "✅" : "❌");
+    Print("   [5] Trend Filter: ", Enable_Trend_Filter ? "✅" : "❌");
+    Print("════════════════════════════════════════════════");
+    Print("⚙️ Entry Settings:");
+    Print("   Signal TF: ", EnumToString(SignalTimeframe));
+    Print("   Confirm TF: ", EnumToString(ConfirmTimeframe));
+    Print("   Base Lot: ", BaseLotSize);
+    Print("   Max Positions: ", MaxOpenPositions);
+    Print("   Manage Manual Trades: ", ManageManualTrades ? "✅" : "❌"); 
+    Print("════════════════════════════════════════════════");
+    Print("🔔 Periodic notification: Every ", notificationIntervalSeconds, " seconds");
+    Print("════════════════════════════════════════════════");
+    
+    // Force first notification
+    lastNotificationTime = TimeCurrent() - notificationIntervalSeconds - 1;
+    
+    return(INIT_SUCCEEDED);
+}
+
+//+------------------------------------------------------------------+
+//| Detect symbol type and configure pip settings                    |
+//+------------------------------------------------------------------+
+void DetectSymbolType()
+{
+    string symbol = _Symbol;
+    
+    symbolDigits = (int)SymbolInfoInteger(_Symbol, SYMBOL_DIGITS); 
+    
+    // Check for Bitcoin
+    if(StringFind(symbol, "BTC") >= 0)
+    {
+        symbolType = "BITCOIN";
+        pipMultiplier = 1.0;
+        pipValue = _Point;
+        Print("✅ Detected BITCOIN symbol");
+    }
+    // Check for Ethereum
+    else if(StringFind(symbol, "ETH") >= 0)
+    {
+        symbolType = "ETHEREUM";
+        pipMultiplier = 1.0;
+        pipValue = _Point;
+        Print("✅ Detected ETHEREUM symbol");
+    }
+    // Check for other crypto
+    else if(StringFind(symbol, "CRYPTO") >= 0 || 
+            StringFind(symbol, "COIN") >= 0 ||
+            StringFind(symbol, "DOGE") >= 0 ||
+            StringFind(symbol, "XRP") >= 0 ||
+            StringFind(symbol, "ADA") >= 0)
+    {
+        symbolType = "CRYPTOCURRENCY";
+        pipMultiplier = 1.0;
+        pipValue = _Point;
+        Print("✅ Detected CRYPTOCURRENCY symbol");
+    }
+    // Check for Gold
+    else if(StringFind(symbol, "XAU") >= 0 || StringFind(symbol, "GOLD") >= 0)
+    {
+        symbolType = "GOLD";
+        if(symbolDigits == 2 || symbolDigits == 3)
+           pipMultiplier = 10.0;
+        else
+           pipMultiplier = 1.0;
+        pipValue = _Point * pipMultiplier;
+        Print("✅ Detected GOLD symbol");
+    }
+    // Check for Forex pairs
+    else if(StringLen(symbol) == 6 || StringFind(symbol, "USD") >= 0 || 
+            StringFind(symbol, "EUR") >= 0 || StringFind(symbol, "GBP") >= 0)
+    {
+        symbolType = "FOREX";
+        if(symbolDigits == 5 || symbolDigits == 3)
+            pipMultiplier = 10.0;
+        else
+            pipMultiplier = 1.0;
+        pipValue = _Point * pipMultiplier;
+        Print("✅ Detected FOREX pair");
+    }
+    // Default fallback
+    else
+    {
+        symbolType = "UNKNOWN";
+        pipMultiplier = 1.0;
+        pipValue = _Point;
+        Print("⚠️ Unknown symbol type, using default settings");
+    }
+}
+
+//+------------------------------------------------------------------+
+//| Convert pips to price value                                      |
+//+------------------------------------------------------------------+
+double PipsToPrice(int pips)
+{
+    return pips * pipValue;
+}
+
+//+------------------------------------------------------------------+
+//| Convert price to pips                                            |
+//+------------------------------------------------------------------+
+double PriceToPips(double priceDistance)
+{
+    if(pipValue == 0) return 0; 
+    return priceDistance / pipValue;
+}
+
+//+------------------------------------------------------------------+
+void OnDeinit(const int reason)
+{
+    IndicatorRelease(handleATR);
+    IndicatorRelease(handleEMA_Fast);
+    IndicatorRelease(handleEMA_Slow);
+    
+    // <<< PERBAIKAN: Release dashboard handles
+    IndicatorRelease(hMA50_M1);
+    IndicatorRelease(hMA50_M5);
+    IndicatorRelease(hMA50_M15);
+    IndicatorRelease(hMA50_M30);
+    IndicatorRelease(hMA50_H1);
+    
+    ObjectsDeleteAll(0, "SR_");
+    ObjectsDeleteAll(0, "Signal_");
+    ObjectsDeleteAll(0, "Info_");
+    Print("🤖 EA Smart Breakout AI Stopped");
+}
+
+//+------------------------------------------------------------------+
+void OnTick()
+{
+    // ====== PERIODIC NOTIFICATION (Every 5 seconds) ======
+    datetime currentTime = TimeCurrent();
+    if(currentTime - lastNotificationTime >= notificationIntervalSeconds)
+    {
+        if(CopyBuffer(handleATR, 0, 0, 3, atrValue) > 0 &&
+           CopyBuffer(handleEMA_Fast, 0, 0, 3, emaFast) > 0 &&
+           CopyBuffer(handleEMA_Slow, 0, 0, 3, emaSlow) > 0)
+        {
+             string currentTrend = GetMarketTrend();
+             int totalPositions = CountPositionsByMagic(); 
+             PrintStatusUpdate(totalPositions, currentTrend, atrValue[0]);
+        }
+        else
+        {
+             Print("🔔 EA Smart Breakout AI: Menunggu data indikator...");
+        }
+        lastNotificationTime = currentTime;
+    }
+    // ====== AKHIR BLOK NOTIFIKASI ======
+    
+    if(!SymbolInfoTick(_Symbol, lastTick))
+        return;
+    
+    if(CopyBuffer(handleATR, 0, 0, 3, atrValue) <= 0 ||
+       CopyBuffer(handleEMA_Fast, 0, 0, 3, emaFast) <= 0 ||
+       CopyBuffer(handleEMA_Slow, 0, 0, 3, emaSlow) <= 0)
+        return;
+    
+    double atr = atrValue[0];
+    
+    // Jalankan ManageOpenPositions SETIAP TICK
+    ManageOpenPositions(atr);
+    
+    if(!CheckFilters(atr))
+    {
+        if(ShowInfoPanel) UpdateInfoPanel("⏸️ Filters Not Passed", CountPositionsByMagic(), "NONE"); 
+        return;
+    }
+    
+    int totalPositions = CountPositionsByMagic(); 
+    if(totalPositions >= MaxOpenPositions)
+    {
+        if(ShowInfoPanel) UpdateInfoPanel("⚠️ Max Positions Reached", totalPositions, "WAIT");
+        return;
+    }
+    
+    if(TimeCurrent() - lastEntryTime < MinBarsBetweenEntry * PeriodSeconds(SignalTimeframe))
+    {
+        if(ShowInfoPanel) UpdateInfoPanel("⏸️ Cooldown Period", totalPositions, "WAIT");
+        return;
+    }
+    
+    if(Enable_Breakout_Strategy || ShowSRLevels)
+    {
+        if(IsNewBar(SignalTimeframe))
+        {
+            DetectSupportResistance();
+            UpdateSRLevelsStatus();
+        }
+    }
+    
+    SignalInfo buySignal = AnalyzeBuySignal(atr);
+    SignalInfo sellSignal = AnalyzeSellSignal(atr);
+    
+    if(buySignal.confidence > 0)
+    {
+        if(AllowHedging || CountPositionsByType(POSITION_TYPE_SELL) == 0)
+        {
+            ExecuteSignal(buySignal, atr, ORDER_TYPE_BUY);
+        }
+    }
+    
+    if(sellSignal.confidence > 0)
+    {
+        if(AllowHedging || CountPositionsByType(POSITION_TYPE_BUY) == 0)
+        {
+            ExecuteSignal(sellSignal, atr, ORDER_TYPE_SELL);
+        }
+    }
+    
+    if(ShowInfoPanel)
+    {
+        string status = "🔍 Scanning...";
+        if(buySignal.confidence > 0)
+            status = "🟢 BUY Signal: " + buySignal.reason + " (" + IntegerToString(buySignal.confidence) + "%)";
+        else if(sellSignal.confidence > 0)
+            status = "🔴 SELL Signal: " + sellSignal.reason + " (" + IntegerToString(sellSignal.confidence) + "%)";
+        
+        UpdateInfoPanel(status, totalPositions, GetMarketTrend());
+    }
+    
+    // ====== FORCE REDRAW S/R LEVELS ======
+    static datetime lastRedrawTime = 0;
+    if(ShowSRLevels && TimeCurrent() - lastRedrawTime >= 5) 
+    {
+        DrawEnhancedSRLevels();
+        lastRedrawTime = TimeCurrent(); 
+    }
+}
+
+//+------------------------------------------------------------------+
+bool IsNewBar(ENUM_TIMEFRAMES tf)
+{
+    static datetime lastBarTime = 0;
+    datetime currentBarTime = iTime(_Symbol, tf, 0);
+    
+    if(currentBarTime != lastBarTime)
+    {
+        lastBarTime = currentBarTime;
+        return true;
+    }
+    return false;
+}
+
+//+------------------------------------------------------------------+
+void DetectSupportResistance()
+{
+    ArrayResize(srLevels, 0);
+    MqlRates rates[];
+    ArraySetAsSeries(rates, true);
+    
+    int copied = CopyRates(_Symbol, SignalTimeframe, 0, adj_SR_LookbackBars + 10, rates);
+    
+    if(copied < adj_SR_LookbackBars) 
+    {
+        if(PrintDebugInfo)
+            Print("⚠️ Not enough bars for S/R detection. Need: ", adj_SR_LookbackBars, " Got: ", copied); 
+        return;
+    }
+    
+    int foundLevels = 0;
+    
+    for(int i = 5; i < copied - 5; i++)
+    {
+        bool isSwingHigh = true;
+        for(int j = 1; j <= 3; j++)
+        {
+            if(rates[i].high <= rates[i-j].high || rates[i].high <= rates[i+j].high)
+            {
+                isSwingHigh = false;
+                break;
+            }
+        }
+        
+        if(isSwingHigh)
+        {
+            AddOrUpdateSRLevel(rates[i].high, "RESISTANCE");
+            foundLevels++;
+        }
+    }
+    
+    for(int i = 5; i < copied - 5; i++)
+    {
+        bool isSwingLow = true;
+        for(int j = 1; j <= 3; j++)
+        {
+            if(rates[i].low >= rates[i-j].low || rates[i].low >= rates[i+j].low)
+            {
+                isSwingLow = false;
+                break;
+            }
+        }
+        
+        if(isSwingLow)
+        {
+            AddOrUpdateSRLevel(rates[i].low, "SUPPORT");
+            foundLevels++;
+        }
+    }
+    
+    SRLevel tempLevels[];
+    int tempSize = 0;
+    int beforeFilter = ArraySize(srLevels);
+    
+    for(int i = 0; i < beforeFilter; i++)
+    {
+        if(srLevels[i].touchCount >= MinTouchCount)
+        {
+            ArrayResize(tempLevels, tempSize + 1);
+            tempLevels[tempSize] = srLevels[i];
+            tempSize++;
+        }
+    }
+    
+    ArrayResize(srLevels, tempSize);
+    for(int i = 0; i < tempSize; i++)
+    {
+        srLevels[i] = tempLevels[i];
+    }
+    
+    int afterFilter = ArraySize(srLevels);
+    
+    if(PrintDebugInfo)
+    {
+        Print("════════════════════════════════════════════════");
+        Print("📊 S/R DETECTION COMPLETE");
+        Print("   Found swing points: ", foundLevels);
+        Print("   Before filter: ", beforeFilter, " levels");
+        Print("   After filter: ", afterFilter, " levels (min touch: ", MinTouchCount, ")");
+        
+        for(int i = 0; i < ArraySize(srLevels); i++)
+        {
+            Print("   ", srLevels[i].type, " at ", DoubleToString(srLevels[i].price, symbolDigits),
+                  " | Touches: ", srLevels[i].touchCount,
+                  " | Strength: ", (int)srLevels[i].strength, "%");
+        }
+        Print("════════════════════════════════════════════════");
+    }
+}
+
+//+------------------------------------------------------------------+
+void AddOrUpdateSRLevel(double price, string type)
+{
+    double tolerance = PipsToPrice(adj_SR_TouchTolerance_Pips); 
+    
+    for(int i = 0; i < ArraySize(srLevels); i++)
+    {
+        if(MathAbs(srLevels[i].price - price) <= tolerance && srLevels[i].type == type)
+        {
+            srLevels[i].touchCount++;
+            srLevels[i].lastTouch = TimeCurrent();
+            srLevels[i].isActive = true;
+            return;
+        }
+    }
+    
+    int size = ArraySize(srLevels);
+    ArrayResize(srLevels, size + 1);
+    srLevels[size].price = price;
+    srLevels[size].touchCount = 1;
+    srLevels[size].type = type;
+    srLevels[size].lastTouch = TimeCurrent();
+    srLevels[size].strength = 20.0;
+    srLevels[size].isActive = true;
+    srLevels[size].createdTime = TimeCurrent();
+}
+
+//+------------------------------------------------------------------+
+void UpdateSRLevelsStatus()
+{
+    double currentPrice = (lastTick.bid + lastTick.ask) / 2;
+    double tolerance = PipsToPrice(adj_SR_TouchTolerance_Pips);
+    
+    for(int i = 0; i < ArraySize(srLevels); i++)
+    {
+        if(srLevels[i].type == "SUPPORT")
+        {
+            if(currentPrice < srLevels[i].price - tolerance)
+            {
+                srLevels[i].isActive = false;
+                if(PrintDebugInfo)
+                    Print("⚠️ Support BROKEN at ", DoubleToString(srLevels[i].price, symbolDigits));
+            }
+        }
+        else if(srLevels[i].type == "RESISTANCE")
+        {
+            if(currentPrice > srLevels[i].price + tolerance)
+            {
+                srLevels[i].isActive = false;
+                if(PrintDebugInfo)
+                    Print("⚠️ Resistance BROKEN at ", DoubleToString(srLevels[i].price, symbolDigits));
+            }
+        }
+        
+        if(srLevels[i].isActive)
+        {
+            double ageInSeconds = (double)(TimeCurrent() - srLevels[i].createdTime);
+            double ageInBars = ageInSeconds / (double)PeriodSeconds(SignalTimeframe);
+            double ageFactor = MathMin(ageInBars / 100.0, 1.0);
+            
+            srLevels[i].strength = (srLevels[i].touchCount * 20.0) + (ageFactor * 30.0);
+            if(srLevels[i].strength > 100) srLevels[i].strength = 100;
+        }
+    }
+}
+
+//+------------------------------------------------------------------+
+SignalInfo AnalyzeBuySignal(double atr)
+{
+    SignalInfo signal;
+    signal.signalType = "NONE";
+    signal.confidence = 0;
+    signal.reason = "";
+    
+    int totalScore = 0;
+    string reasons = "";
+    
+    if(Enable_Breakout_Strategy)
+    {
+        double nearestResistance = FindNearestLevel("RESISTANCE");
+        if(nearestResistance > 0)
+        {
+            double breakoutDistance = PriceToPips(lastTick.ask - nearestResistance);
+            
+            if(breakoutDistance >= adj_Breakout_ConfirmPips && breakoutDistance <= adj_Breakout_ConfirmPips * 3)
+            {
+                totalScore += 30;
+                reasons += "Breakout Resistance; ";
+                signal.signalType = "BUY_BREAKOUT";
+                
+                if(PrintDebugInfo)
+                    Print("🟢 BUY BREAKOUT detected! Distance: ", DoubleToString(breakoutDistance, 1), " pips");
+            }
+        }
+    }
+    
+    if(Enable_PriceAction_Strategy)
+    {
+        string pattern = DetectPriceActionPattern("BULLISH");
+        if(pattern != "NONE")
+        {
+            totalScore += 25;
+            reasons += pattern + "; ";
+            
+            if(PrintDebugInfo)
+                Print("🟢 Bullish Pattern: ", pattern);
+        }
+    }
+    
+    if(Enable_Volume_Confirmation)
+    {
+        if(IsVolumeSpike())
+        {
+            totalScore += 20;
+            reasons += "Volume Spike; ";
+        }
+    }
+    
+    if(Enable_MultiTimeframe_Filter)
+    {
+        if(IsHigherTFBullish())
+        {
+            totalScore += 15;
+            reasons += "MTF Bullish; ";
+        }
+        else if(Require_MTF_Alignment)
+        {
+            totalScore -= 20;
+        }
+    }
+    
+    if(Enable_Trend_Filter)
+    {
+        string trend = GetMarketTrend();
+        if(trend == "UPTREND")
+        {
+            totalScore += 20;
+            reasons += "Uptrend; ";
+        }
+        else if(trend == "DOWNTREND" && Only_Trade_With_Trend)
+        {
+            totalScore = 0;
+            reasons = "Against Trend";
+        }
+    }
+    
+    signal.confidence = MathMin(totalScore, 100);
+    signal.reason = reasons;
+    
+    if(signal.confidence >= 50)
+    {
+        signal.entryPrice = lastTick.ask;
+        
+        if(UseDynamicSL)
+            signal.sl = signal.entryPrice - (atr * ATR_SL_Multiplier);
+        else
+            signal.sl = signal.entryPrice - PipsToPrice(adj_Manual_SL_Pips); 
+        
+        if(UseDynamicTP)
+            signal.tp = signal.entryPrice + (atr * ATR_TP_Multiplier);
+        else
+            signal.tp = signal.entryPrice + PipsToPrice(adj_Manual_TP_Pips); 
+        
+        double risk = signal.entryPrice - signal.sl;
+        double reward = signal.tp - signal.entryPrice;
+        
+        if(risk == 0 || reward / risk < RiskRewardRatio) 
+        {
+            signal.confidence = 0;
+            signal.reason = "Bad R/R Ratio";
+        }
+    }
+    
+    return signal;
+}
+
+//+------------------------------------------------------------------+
+SignalInfo AnalyzeSellSignal(double atr)
+{
+    SignalInfo signal;
+    signal.signalType = "NONE";
+    signal.confidence = 0;
+    signal.reason = "";
+    
+    int totalScore = 0;
+    string reasons = "";
+    
+    if(Enable_Breakout_Strategy)
+    {
+        double nearestSupport = FindNearestLevel("SUPPORT");
+        if(nearestSupport > 0)
+        {
+            double breakoutDistance = PriceToPips(nearestSupport - lastTick.bid);
+            
+            if(breakoutDistance >= adj_Breakout_ConfirmPips && breakoutDistance <= adj_Breakout_ConfirmPips * 3)
+            {
+                totalScore += 30;
+                reasons += "Breakout Support; ";
+                signal.signalType = "SELL_BREAKOUT";
+                
+                if(PrintDebugInfo)
+                    Print("🔴 SELL BREAKOUT detected! Distance: ", DoubleToString(breakoutDistance, 1), " pips");
+            }
+        }
+    }
+    
+    if(Enable_PriceAction_Strategy)
+    {
+        string pattern = DetectPriceActionPattern("BEARISH");
+        if(pattern != "NONE")
+        {
+            totalScore += 25;
+            reasons += pattern + "; ";
+            
+            if(PrintDebugInfo)
+                Print("🔴 Bearish Pattern: ", pattern);
+        }
+    }
+    
+    if(Enable_Volume_Confirmation)
+    {
+        if(IsVolumeSpike())
+        {
+            totalScore += 20;
+            reasons += "Volume Spike; ";
+        }
+    }
+    
+    if(Enable_MultiTimeframe_Filter)
+    {
+        if(IsHigherTFBearish())
+        {
+            totalScore += 15;
+            reasons += "MTF Bearish; ";
+        }
+        else if(Require_MTF_Alignment)
+        {
+            totalScore -= 20;
+        }
+    }
+    
+    if(Enable_Trend_Filter)
+    {
+        string trend = GetMarketTrend();
+        if(trend == "DOWNTREND")
+        {
+            totalScore += 20;
+            reasons += "Downtrend; ";
+        }
+        else if(trend == "UPTREND" && Only_Trade_With_Trend)
+        {
+            totalScore = 0;
+            reasons = "Against Trend";
+        }
+    }
+    
+    signal.confidence = MathMin(totalScore, 100);
+    signal.reason = reasons;
+    
+    if(signal.confidence >= 50)
+    {
+        signal.entryPrice = lastTick.bid;
+        
+        if(UseDynamicSL)
+            signal.sl = signal.entryPrice + (atr * ATR_SL_Multiplier);
+        else
+            signal.sl = signal.entryPrice + PipsToPrice(adj_Manual_SL_Pips); 
+        
+        if(UseDynamicTP)
+            signal.tp = signal.entryPrice - (atr * ATR_TP_Multiplier);
+        else
+            signal.tp = signal.entryPrice - PipsToPrice(adj_Manual_TP_Pips); 
+        
+        double risk = signal.sl - signal.entryPrice;
+        double reward = signal.entryPrice - signal.tp;
+        
+        if(risk == 0 || reward / risk < RiskRewardRatio)
+        {
+            signal.confidence = 0;
+            signal.reason = "Bad R/R Ratio";
+        }
+    }
+    
+    return signal;
+}
+
+//+------------------------------------------------------------------+
+string DetectPriceActionPattern(string direction)
+{
+    MqlRates rates[];
+    ArraySetAsSeries(rates, true);
+    if(CopyRates(_Symbol, SignalTimeframe, 0, 3, rates) < 3)
+        return "NONE";
+    
+    double body0 = MathAbs(rates[0].close - rates[0].open);
+    double body1 = MathAbs(rates[1].close - rates[1].open);
+    double range0 = rates[0].high - rates[0].low;
+    double range1 = rates[1].high - rates[1].low;
+    
+    if(range0 == 0) return "NONE"; 
+    
+    if(direction == "BULLISH")
+    {
+        if(Detect_Engulfing)
+        {
+            if(rates[1].close < rates[1].open &&
+               rates[0].close > rates[0].open &&
+               rates[0].close > rates[1].open &&
+               rates[0].open < rates[1].close &&
+               body0 > range0 * Engulfing_MinBodyRatio)
+            {
+                return "Bullish Engulfing";
+            }
+        }
+        
+        if(Detect_PinBar)
+        {
+            double lowerWick = rates[0].close > rates[0].open ? 
+                               rates[0].open - rates[0].low : rates[0].close - rates[0].low;
+            
+            if(body0 > 0 && lowerWick > body0 * PinBar_WickRatio && rates[0].close > rates[0].open)
+            {
+                return "Bullish Pin Bar";
+            }
+        }
+    }
+    else if(direction == "BEARISH")
+    {
+        if(Detect_Engulfing)
+        {
+            if(rates[1].close > rates[1].open &&
+               rates[0].close < rates[0].open &&
+               rates[0].close < rates[1].open &&
+               rates[0].open > rates[1].close &&
+               body0 > range0 * Engulfing_MinBodyRatio)
+            {
+                return "Bearish Engulfing";
+            }
+        }
+        
+        if(Detect_PinBar)
+        {
+            double upperWick = rates[0].close < rates[0].open ?
+                               rates[0].high - rates[0].open : rates[0].high - rates[0].close;
+            
+            if(body0 > 0 && upperWick > body0 * PinBar_WickRatio && rates[0].close < rates[0].open)
+            {
+                return "Bearish Pin Bar";
+            }
+        }
+    }
+    
+    return "NONE";
+}
+
+//+------------------------------------------------------------------+
+bool IsVolumeSpike()
+{
+    MqlRates rates[];
+    ArraySetAsSeries(rates, true);
+    if(CopyRates(_Symbol, SignalTimeframe, 0, Volume_LookbackPeriod + 1, rates) < Volume_LookbackPeriod + 1)
+        return false;
+    
+    long currentVolume = rates[0].tick_volume;
+    long sumVolume = 0;
+    
+    for(int i = 1; i <= Volume_LookbackPeriod; i++)
+        sumVolume += rates[i].tick_volume;
+    
+    long avgVolume = sumVolume / Volume_LookbackPeriod;
+    
+    if(avgVolume == 0) return false;
+    
+    double volumeRatio = (double)currentVolume / avgVolume;
+    
+    return (volumeRatio >= Volume_SpikeMultiplier);
+}
+
+//+------------------------------------------------------------------+
+bool IsHigherTFBullish()
+{
+    int handleMTF = iMA(_Symbol, MTF_Higher_TF, 20, 0, MODE_EMA, PRICE_CLOSE);
+    if(handleMTF == INVALID_HANDLE) return false; 
+    
+    double mtfMA[];
+    ArraySetAsSeries(mtfMA, true);
+    
+    if(CopyBuffer(handleMTF, 0, 0, MTF_Lookback, mtfMA) < MTF_Lookback)
+    {
+        IndicatorRelease(handleMTF); 
+        return false;
+    }
+    
+    MqlRates mtfRates[];
+    ArraySetAsSeries(mtfRates, true);
+    if(CopyRates(_Symbol, MTF_Higher_TF, 0, MTF_Lookback, mtfRates) < MTF_Lookback)
+    {
+        IndicatorRelease(handleMTF); 
+        return false;
+    }
+    
+    bool priceAboveMA = mtfRates[0].close > mtfMA[0];
+    bool maTrendingUp = mtfMA[0] > mtfMA[MTF_Lookback-1];
+    
+    IndicatorRelease(handleMTF);
+    
+    return (priceAboveMA && maTrendingUp);
+}
+
+//+------------------------------------------------------------------+
+bool IsHigherTFBearish()
+{
+    int handleMTF = iMA(_Symbol, MTF_Higher_TF, 20, 0, MODE_EMA, PRICE_CLOSE);
+    if(handleMTF == INVALID_HANDLE) return false; 
+
+    double mtfMA[];
+    ArraySetAsSeries(mtfMA, true);
+    
+    if(CopyBuffer(handleMTF, 0, 0, MTF_Lookback, mtfMA) < MTF_Lookback)
+    {
+        IndicatorRelease(handleMTF); 
+        return false;
+    }
+    
+    MqlRates mtfRates[];
+    ArraySetAsSeries(mtfRates, true);
+    if(CopyRates(_Symbol, MTF_Higher_TF, 0, MTF_Lookback, mtfRates) < MTF_Lookback)
+    {
+        IndicatorRelease(handleMTF); 
+        return false;
+    }
+    
+    bool priceBelowMA = mtfRates[0].close < mtfMA[0];
+    bool maTrendingDown = mtfMA[0] < mtfMA[MTF_Lookback-1];
+    
+    IndicatorRelease(handleMTF);
+    
+    return (priceBelowMA && maTrendingDown);
+}
+
+//+------------------------------------------------------------------+
+string GetMarketTrend()
+{
+    double fast = emaFast[0];
+    double slow = emaSlow[0];
+    double distance = PriceToPips(MathAbs(fast - slow));
+    
+    if(fast > slow && distance >= adj_Trend_Strength_Pips) 
+        return "UPTREND";
+    else if(fast < slow && distance >= adj_Trend_Strength_Pips) 
+        return "DOWNTREND";
+    else
+        return "RANGING";
+}
+
+//+------------------------------------------------------------------+
+double FindNearestLevel(string type)
+{
+    double nearestDistance = 999999;
+    double nearestPrice = 0;
+    double currentPrice = (type == "SUPPORT") ? lastTick.bid : lastTick.ask;
+    
+    for(int i = 0; i < ArraySize(srLevels); i++)
+    {
+        if(srLevels[i].type == type && srLevels[i].isActive)
+        {
+            double distance = MathAbs(currentPrice - srLevels[i].price);
+            if(distance < nearestDistance)
+            {
+                nearestDistance = distance;
+                nearestPrice = srLevels[i].price;
+            }
+        }
+    }
+    
+    return nearestPrice;
+}
+
+//+------------------------------------------------------------------+
+bool CheckFilters(double atr)
+{
+    if(UseSpreadFilter)
+    {
+        long spreadPoints = SymbolInfoInteger(_Symbol, SYMBOL_SPREAD);
+        double spreadPips = PriceToPips(spreadPoints * _Point);
+        if(spreadPips > adj_MaxSpread_Pips) return false;
+    }
+    
+    if(UseATRFilter)
+    {
+        if(atr < MinATR_Value) return false;
+    }
+    
+    if(UseTimeFilter)
+    {
+        MqlDateTime time;
+        TimeToStruct(TimeCurrent(), time);
+        if(time.hour < StartHour || time.hour >= EndHour) return false;
+    }
+    
+    return true;
+}
+
+//+------------------------------------------------------------------+
+void ExecuteSignal(SignalInfo &signal, double atr, ENUM_ORDER_TYPE orderType)
+{
+    if(signal.confidence < 50) return;
+    
+    double lot = BaseLotSize;
+    double price = (orderType == ORDER_TYPE_BUY) ? lastTick.ask : lastTick.bid;
+    
+    string comment = signal.signalType + " C" + IntegerToString(signal.confidence) + "%";
+    
+    bool result = false;
+    if(orderType == ORDER_TYPE_BUY)
+        result = trade.Buy(lot, _Symbol, price, signal.sl, signal.tp, comment);
+    else
+        result = trade.Sell(lot, _Symbol, price, signal.sl, signal.tp, comment);
+    
+    if(result)
+    {
+        lastEntryTime = TimeCurrent();
+        
+        Print("════════════════════════════════════════════════");
+        Print("✅ ", (orderType == ORDER_TYPE_BUY) ? "BUY" : "SELL", " ORDER EXECUTED");
+        Print("════════════════════════════════════════════════");
+        Print("📊 Symbol: ", _Symbol, " (", symbolType, ")");
+        Print("📊 Signal Type: ", signal.signalType);
+        Print("🎯 Confidence: ", signal.confidence, "%");
+        Print("📝 Reason: ", signal.reason);
+        Print("💰 Entry Price: ", DoubleToString(price, symbolDigits));
+        Print("🛡️ Stop Loss: ", DoubleToString(signal.sl, symbolDigits));
+        Print("🎯 Take Profit: ", DoubleToString(signal.tp, symbolDigits));
+        Print("📏 Risk Pips: ", DoubleToString(PriceToPips(MathAbs(price - signal.sl)), 1));
+        Print("💎 Reward Pips: ", DoubleToString(PriceToPips(MathAbs(signal.tp - price)), 1));
+        
+        double risk = MathAbs(price - signal.sl);
+        double rr = (risk > 0) ? MathAbs(signal.tp - price) / risk : 0;
+        Print("⚖️ R/R Ratio: 1:", DoubleToString(rr, 2));
+        Print("🕐 Time: ", TimeToString(TimeCurrent(), TIME_DATE|TIME_MINUTES));
+        Print("════════════════════════════════════════════════");
+        
+        if(ShowSignalArrows)
+            DrawSignalArrow(orderType, price, signal.confidence);
+    }
+    else
+    {
+        Print("❌ Failed to execute ", (orderType == ORDER_TYPE_BUY) ? "BUY" : "SELL", " order. Error: ", GetLastError());
+    }
+}
+
+//+------------------------------------------------------------------+
+void ApplyInitialSLTP(ulong ticket, int posType, double openPrice, double currentSL, double currentTP, double atr)
+{
+    double newSL = currentSL;
+    double newTP = currentTP;
+    bool modified = false;
+
+    if(posType == POSITION_TYPE_BUY)
+    {
+        // Pasang SL jika kosong (currentSL == 0)
+        if(currentSL == 0)
+        {
+            if(UseDynamicSL)
+                newSL = openPrice - (atr * ATR_SL_Multiplier);
+            else
+                newSL = openPrice - PipsToPrice(adj_Manual_SL_Pips);
+            modified = true;
+        }
+        
+        // Pasang TP jika kosong (currentTP == 0)
+        if(currentTP == 0)
+        {
+            if(UseDynamicTP)
+                newTP = openPrice + (atr * ATR_TP_Multiplier);
+            else
+                newTP = openPrice + PipsToPrice(adj_Manual_TP_Pips);
+            modified = true;
+        }
+    }
+    else // POSITION_TYPE_SELL
+    {
+        // Pasang SL jika kosong (currentSL == 0)
+        if(currentSL == 0)
+        {
+            if(UseDynamicSL)
+                newSL = openPrice + (atr * ATR_SL_Multiplier);
+            else
+                newSL = openPrice + PipsToPrice(adj_Manual_SL_Pips);
+            modified = true;
+        }
+        
+        // Pasang TP jika kosong (currentTP == 0)
+        if(currentTP == 0)
+        {
+            if(UseDynamicTP)
+                newTP = openPrice - (atr * ATR_TP_Multiplier);
+            else
+                newTP = openPrice - PipsToPrice(adj_Manual_TP_Pips);
+            modified = true;
+        }
+    }
+
+    if(modified)
+    {
+        if(trade.PositionModify(ticket, newSL, newTP))
+        {
+            Print("🛡️ EA ADOPTED: Dipasang SL/TP ke trade manual #", ticket);
+        }
+        else
+        {
+            Print("❌ Gagal memasang SL/TP ke trade manual #", ticket, ". Error: ", GetLastError());
+        }
+    }
+}
+
+
+//+------------------------------------------------------------------+
+void ManageOpenPositions(double atr)
+{
+    for(int i = PositionsTotal() - 1; i >= 0; i--)
+    {
+        ulong ticket = PositionGetTicket(i);
+        if(!PositionSelectByTicket(ticket)) continue;
+        
+        if(PositionGetString(POSITION_SYMBOL) != _Symbol)
+            continue;
+            
+        long posMagic = PositionGetInteger(POSITION_MAGIC);
+        
+        bool isEATrade = (posMagic == MagicNumber);
+        bool isManualTrade = (posMagic == 0 && ManageManualTrades); 
+
+        if(!isEATrade && !isManualTrade)
+            continue;
+        
+        double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
+        double currentSL = PositionGetDouble(POSITION_SL);
+        double currentTP = PositionGetDouble(POSITION_TP);
+        int posType = (int)PositionGetInteger(POSITION_TYPE);
+        
+        if(isManualTrade && (currentSL == 0 || currentTP == 0))
+        {
+            ApplyInitialSLTP(ticket, posType, openPrice, currentSL, currentTP, atr);
+            currentSL = PositionGetDouble(POSITION_SL);
+            currentTP = PositionGetDouble(POSITION_TP);
+        }
+
+        double currentPrice = (posType == POSITION_TYPE_BUY) ? lastTick.bid : lastTick.ask;
+        double profitPips = 0;
+        
+        if(posType == POSITION_TYPE_BUY)
+            profitPips = PriceToPips(currentPrice - openPrice);
+        else
+            profitPips = PriceToPips(openPrice - currentPrice);
+        
+        // Break Even
+        if(EnableBreakEven && profitPips >= adj_BreakEvenActivation)
+        {
+            double offset = PipsToPrice(adj_BreakEvenOffset); 
+            double newSL = openPrice + (offset * ((posType == POSITION_TYPE_BUY) ? 1 : -1));
+            
+            bool shouldUpdate = false;
+            if(posType == POSITION_TYPE_BUY && (currentSL == 0 || newSL > currentSL))
+                shouldUpdate = true;
+            else if(posType == POSITION_TYPE_SELL && (currentSL == 0 || newSL < currentSL))
+                shouldUpdate = true;
+            
+            if(shouldUpdate)
+            {
+                if(trade.PositionModify(ticket, newSL, currentTP))
+                {
+                    Print("🛡️ Break-Even activated for #", ticket, " | Profit: +", DoubleToString(profitPips, 1), " pips");
+                }
+            }
+        }
+        
+        // Trailing Stop
+        if(EnableTrailing && profitPips >= adj_TrailingActivationPips)
+        {
+            double trailDistance = PipsToPrice(adj_TrailingStopPips); 
+            double trailStep = PipsToPrice(adj_TrailingStepPips);     
+            double newSL = 0;
+            bool shouldUpdate = false;
+            
+            if(posType == POSITION_TYPE_BUY)
+            {
+                newSL = currentPrice - trailDistance;
+                
+                if((currentSL == 0 || newSL > currentSL) && (currentSL == 0 || (newSL - currentSL) >= trailStep)) 
+                    shouldUpdate = true;
+            }
+            else if(posType == POSITION_TYPE_SELL)
+            {
+                newSL = currentPrice + trailDistance;
+                
+                if((currentSL == 0 || newSL < currentSL) && 
+                   (currentSL == 0 || (currentSL - newSL) >= trailStep))
+                    shouldUpdate = true;
+            }
+            
+            if(shouldUpdate)
+            {
+                if(trade.PositionModify(ticket, newSL, currentTP))
+                {
+                    Print("🔥 Trailing Stop updated for #", ticket, " | Profit: +", DoubleToString(profitPips, 1), " pips");
+                }
+            }
+        }
+    }
+}
+
+
+//+------------------------------------------------------------------+
+int CountPositionsByType(ENUM_POSITION_TYPE type)
+{
+    int count = 0;
+    for(int i = PositionsTotal() - 1; i >= 0; i--)
+    {
+        ulong ticket = PositionGetTicket(i);
+        if(PositionSelectByTicket(ticket))
+        {
+            if(PositionGetString(POSITION_SYMBOL) == _Symbol &&
+               PositionGetInteger(POSITION_MAGIC) == MagicNumber &&
+               PositionGetInteger(POSITION_TYPE) == type)
+            {
+                count++;
+            }
+        }
+    }
+    return count;
+}
+
+//+------------------------------------------------------------------+
+int CountPositionsByMagic()
+{
+    int count = 0;
+    for(int i = PositionsTotal() - 1; i >= 0; i--)
+    {
+        ulong ticket = PositionGetTicket(i);
+        if(PositionSelectByTicket(ticket))
+        {
+            if(PositionGetString(POSITION_SYMBOL) == _Symbol &&
+               PositionGetInteger(POSITION_MAGIC) == MagicNumber)
+            {
+                count++;
+            }
+        }
+    }
+    return count;
+}
+
+
+//+------------------------------------------------------------------+
+void DrawEnhancedSRLevels()
+{
+    ObjectsDeleteAll(0, "SR_");
+    
+    if(ArraySize(srLevels) == 0)
+    {
+        if(PrintDebugInfo && IsNewBar(SignalTimeframe))
+            Print("⚠️ No S/R levels to draw");
+        return;
+    }
+    
+    SortSRLevelsByStrength();
+    
+    int displayCount = 0;
+    int drawnCount = 0;
+    
+    for(int i = 0; i < ArraySize(srLevels) && displayCount < MaxSRLinesToShow; i++)
+    {
+        if(!srLevels[i].isActive) continue;
+        
+        displayCount++;
+        
+        string baseName = "SR_" + srLevels[i].type + "_" + IntegerToString(i) + "_" + IntegerToString((long)TimeCurrent());
+        double price = srLevels[i].price;
+        
+        color lineColor = GetSRColor(srLevels[i].strength, srLevels[i].type);
+        int lineWidth = GetSRLineWidth(srLevels[i].strength);
+        
+        string lineName = baseName + "_Line";
+        if(ObjectCreate(0, lineName, OBJ_HLINE, 0, 0, price))
+        {
+            ObjectSetInteger(0, lineName, OBJPROP_COLOR, lineColor);
+            ObjectSetInteger(0, lineName, OBJPROP_STYLE, STYLE_SOLID);
+            ObjectSetInteger(0, lineName, OBJPROP_WIDTH, lineWidth);
+            ObjectSetInteger(0, lineName, OBJPROP_BACK, true);
+            ObjectSetInteger(0, lineName, OBJPROP_SELECTABLE, false);
+            ObjectSetInteger(0, lineName, OBJPROP_SELECTED, false);
+            drawnCount++;
+        }
+        
+        if(ShowSRZones)
+        {
+            string zoneName = baseName + "_Zone";
+            double zoneSize = PipsToPrice(adj_SRZoneThickness_Pips); 
+            
+            datetime time1 = iTime(_Symbol, SignalTimeframe, adj_SR_LookbackBars); 
+            datetime time2 = TimeCurrent() + (datetime)(PeriodSeconds(SignalTimeframe) * 20);
+            
+            double price1 = price - zoneSize / 2;
+            double price2 = price + zoneSize / 2;
+            
+            if(ObjectCreate(0, zoneName, OBJ_RECTANGLE, 0, time1, price1, time2, price2))
+            {
+                color zoneColor = (srLevels[i].type == "SUPPORT") ? clrDarkGreen : clrDarkRed;
+                ObjectSetInteger(0, zoneName, OBJPROP_COLOR, zoneColor);
+                ObjectSetInteger(0, zoneName, OBJPROP_FILL, true);
+                ObjectSetInteger(0, zoneName, OBJPROP_BACK, true);
+                ObjectSetInteger(0, zoneName, OBJPROP_WIDTH, 1);
+                ObjectSetInteger(0, zoneName, OBJPROP_STYLE, STYLE_SOLID);
+                ObjectSetInteger(0, zoneName, OBJPROP_SELECTABLE, false);
+                ObjectSetInteger(0, zoneName, OBJPROP_SELECTED, false);
+                
+                long clr = (long)zoneColor;
+                long transparentClr = (30 << 24) | (clr & 0xFFFFFF);
+                ObjectSetInteger(0, zoneName, OBJPROP_COLOR, transparentClr);
+            }
+        }
+        
+        if(ShowSRLabels)
+        {
+            string labelName = baseName + "_Label";
+            string labelText = "";
+            
+            if(ShowSRStrength)
+            {
+                labelText = srLevels[i].type + " " + 
+                            DoubleToString(price, symbolDigits) + 
+                            " [" + IntegerToString(srLevels[i].touchCount) + "x | " +
+                            IntegerToString((int)srLevels[i].strength) + "%]";
+            }
+            else
+            {
+                labelText = srLevels[i].type + " " + 
+                            DoubleToString(price, symbolDigits) + 
+                            " [" + IntegerToString(srLevels[i].touchCount) + "x]";
+            }
+            
+            datetime labelTime = TimeCurrent() + (datetime)(PeriodSeconds(SignalTimeframe) * 2);
+            
+            if(ObjectCreate(0, labelName, OBJ_TEXT, 0, labelTime, price))
+            {
+                ObjectSetString(0, labelName, OBJPROP_TEXT, labelText);
+                ObjectSetInteger(0, labelName, OBJPROP_COLOR, lineColor);
+                ObjectSetInteger(0, labelName, OBJPROP_FONTSIZE, 9);
+                ObjectSetString(0, labelName, OBJPROP_FONT, "Arial Bold");
+                ObjectSetInteger(0, labelName, OBJPROP_ANCHOR, ANCHOR_LEFT);
+                ObjectSetInteger(0, labelName, OBJPROP_BACK, false);
+                ObjectSetInteger(0, labelName, OBJPROP_SELECTABLE, false);
+            }
+        }
+    }
+    
+    if(PrintDebugInfo && IsNewBar(SignalTimeframe))
+    {
+        Print("🎨 Drew ", drawnCount, " S/R levels on chart (", displayCount, " active)");
+    }
+    
+    ChartRedraw();
+}
+
+//+------------------------------------------------------------------+
+color GetSRColor(double strength, string type)
+{
+    if(!ShowSRStrength)
+    {
+        return (type == "SUPPORT") ? clrLime : clrRed;
+    }
+    
+    if(type == "SUPPORT")
+    {
+        if(strength >= 75) return clrLime;
+        else if(strength >= 50) return clrGreen;
+        else if(strength >= 25) return clrDarkGreen;
+        else return clrOlive;
+    }
+    else
+    {
+        if(strength >= 75) return clrRed;
+        else if(strength >= 50) return clrCrimson;
+        else if(strength >= 25) return clrDarkRed;
+        else return clrMaroon;
+    }
+}
+
+//+------------------------------------------------------------------+
+int GetSRLineWidth(double strength)
+{
+    if(!ShowSRStrength) return 2;
+    
+    if(strength >= 75) return 3;
+    else if(strength >= 50) return 2;
+    else return 1;
+}
+
+//+------------------------------------------------------------------+
+void SortSRLevelsByStrength()
+{
+    int size = ArraySize(srLevels);
+    
+    for(int i = 0; i < size - 1; i++)
+    {
+        for(int j = 0; j < size - i - 1; j++)
+        {
+            if(srLevels[j].strength < srLevels[j + 1].strength)
+            {
+                SRLevel temp = srLevels[j];
+                srLevels[j] = srLevels[j + 1];
+                srLevels[j + 1] = temp;
+            }
+        }
+    }
+}
+
+//+------------------------------------------------------------------+
+void DrawSignalArrow(ENUM_ORDER_TYPE type, double price, int confidence)
+{
+    static int arrowCount = 0;
+    string name = "Signal_Arrow_" + IntegerToString(arrowCount++);
+    
+    if(type == ORDER_TYPE_BUY)
+    {
+        ObjectCreate(0, name, OBJ_ARROW_BUY, 0, TimeCurrent(), price);
+        ObjectSetInteger(0, name, OBJPROP_COLOR, clrLime);
+        ObjectSetInteger(0, name, OBJPROP_WIDTH, 3);
+        ObjectSetString(0, name, OBJPROP_TEXT, "BUY " + IntegerToString(confidence) + "%");
+    }
+    else
+    {
+        ObjectCreate(0, name, OBJ_ARROW_SELL, 0, TimeCurrent(), price);
+        ObjectSetInteger(0, name, OBJPROP_COLOR, clrRed);
+        ObjectSetInteger(0, name, OBJPROP_WIDTH, 3);
+        ObjectSetString(0, name, OBJPROP_TEXT, "SELL " + IntegerToString(confidence) + "%");
+    }
+    
+    if(arrowCount > 20)
+    {
+        string oldName = "Signal_Arrow_" + IntegerToString(arrowCount - 21);
+        ObjectDelete(0, oldName);
+    }
+}
+
+//+------------------------------------------------------------------+
+void UpdateInfoPanel(string status, int positions, string trend)
+{
+    string objName = "Info_Panel";
+    int x = 20;
+    int y = 50;
+    
+    string info = "═══ SMART BREAKOUT AI v1.03 ═══\n"; // <<< PERBAIKAN
+    info += TimeToString(TimeCurrent(), TIME_MINUTES) + "\n\n";
+    
+    info += "🎯 SYMBOL:\n";
+    info += _Symbol + " (" + symbolType + ")\n";
+    info += "Digits: " + IntegerToString(symbolDigits) + " | Pip: " + DoubleToString(pipValue, symbolDigits) + "\n\n";
+    
+    info += "🤖 AI STATUS:\n";
+    info += status + "\n\n";
+    
+    info += "📈 MARKET:\n";
+    info += "Trend: " + trend + "\n";
+    info += "ATR: " + DoubleToString(atrValue[0], 2) + "\n";
+    long spreadPoints = SymbolInfoInteger(_Symbol, SYMBOL_SPREAD);
+    info += "Spread: " + DoubleToString(PriceToPips(spreadPoints * _Point), 1) + " pips\n";
+    
+    info += "\n📊 STRATEGIES:\n";
+    info += "Breakout: " + (Enable_Breakout_Strategy ? "✅" : "❌") + "\n";
+    info += "Price Action: " + (Enable_PriceAction_Strategy ? "✅" : "❌") + "\n";
+    info += "Volume: " + (Enable_Volume_Confirmation ? "✅" : "❌") + "\n";
+    info += "MTF: " + (Enable_MultiTimeframe_Filter ? "✅" : "❌") + "\n";
+    info += "Trend Filter: " + (Enable_Trend_Filter ? "✅" : "❌") + "\n";
+    
+    info += "\n📍 S/R LEVELS:\n";
+    info += "Detected: " + IntegerToString(ArraySize(srLevels)) + " levels\n";
+    
+    int supportCount = 0, resistanceCount = 0;
+    for(int i = 0; i < ArraySize(srLevels); i++)
+    {
+        if(srLevels[i].isActive)
+        {
+            if(srLevels[i].type == "SUPPORT") supportCount++;
+            else resistanceCount++;
+        }
+    }
+    info += "Support: " + IntegerToString(supportCount) + " active\n";
+    info += "Resistance: " + IntegerToString(resistanceCount) + " active\n";
+    
+    info += "\n💼 POSITIONS:\n";
+    info += "Total (EA): " + IntegerToString(positions) + "/" + IntegerToString(MaxOpenPositions) + "\n"; 
+    info += "BUY (EA): " + IntegerToString(CountPositionsByType(POSITION_TYPE_BUY)) + "\n"; 
+    info += "SELL (EA): " + IntegerToString(CountPositionsByType(POSITION_TYPE_SELL)) + "\n"; 
+    
+    int manualBuy = 0;
+    int manualSell = 0;
+    double manualProfit = 0;
+    
+    for(int i = PositionsTotal() - 1; i >= 0; i--)
+    {
+        ulong ticket = PositionGetTicket(i);
+        if(PositionSelectByTicket(ticket))
+        {
+            if(PositionGetString(POSITION_SYMBOL) == _Symbol && PositionGetInteger(POSITION_MAGIC) == 0)
+            {
+                if(PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) manualBuy++;
+                else manualSell++;
+                manualProfit += PositionGetDouble(POSITION_PROFIT);
+            }
+        }
+    }
+    
+    info += "Manual (BUY): " + IntegerToString(manualBuy) + "\n";
+    info += "Manual (SELL): " + IntegerToString(manualSell) + "\n";
+    
+    
+    double totalProfit = 0;
+    for(int i = PositionsTotal() - 1; i >= 0; i--)
+    {
+        ulong ticket = PositionGetTicket(i);
+        if(PositionSelectByTicket(ticket))
+        {
+            if(PositionGetString(POSITION_SYMBOL) == _Symbol &&
+               (PositionGetInteger(POSITION_MAGIC) == MagicNumber || PositionGetInteger(POSITION_MAGIC) == 0)) 
+            {
+                totalProfit += PositionGetDouble(POSITION_PROFIT);
+            }
+        }
+    }
+        
+    info += "\n💰 TOTAL PROFIT (All):\n"; 
+    if(totalProfit >= 0) info += "+";
+    info += DoubleToString(totalProfit, 2) + " USD\n";
+    
+    
+    info += "\n⚙️ SETTINGS:\n";
+    info += "Signal TF: " + EnumToString(SignalTimeframe) + "\n";
+    info += "Confirm TF: " + EnumToString(ConfirmTimeframe) + "\n";
+    info += "Lot Size: " + DoubleToString(BaseLotSize, 2) + "\n";
+    
+    if(ObjectFind(0, objName) < 0)
+    {
+        ObjectCreate(0, objName, OBJ_LABEL, 0, 0, 0);
+        ObjectSetInteger(0, objName, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+        ObjectSetInteger(0, objName, OBJPROP_XDISTANCE, x);
+        ObjectSetInteger(0, objName, OBJPROP_YDISTANCE, y);
+        ObjectSetInteger(0, objName, OBJPROP_COLOR, clrWhite);
+        ObjectSetInteger(0, objName, OBJPROP_FONTSIZE, 8);
+        ObjectSetString(0, objName, OBJPROP_FONT, "Courier New");
+    }
+    
+    ObjectSetString(0, objName, OBJPROP_TEXT, info);
+    ChartRedraw();
+}
+
+//+------------------------------------------------------------------+
+//| <<< PERBAIKAN: FUNGSI HELPER BARU UNTUK DASHBOARD ANALISA
+//+------------------------------------------------------------------+
+string GetTrendString(int handle, ENUM_TIMEFRAMES tf)
+{
+    double maValue[];
+    ArraySetAsSeries(maValue, true);
+    
+    // Coba copy data
+    if(CopyBuffer(handle, 0, 0, 1, maValue) < 1)
+        return "..."; // Data belum siap
+    
+    // Dapatkan harga close terakhir dari timeframe tersebut
+    MqlRates rates[];
+    ArraySetAsSeries(rates, true);
+    if(CopyRates(_Symbol, tf, 0, 1, rates) < 1)
+        return "...";
+    
+    double currentPrice = rates[0].close;
+    
+    // Bandingkan
+    if(currentPrice > maValue[0])
+        return "UP";
+    else if(currentPrice < maValue[0])
+        return "DOWN";
+    else
+        return "FLAT";
+}
+
+//+------------------------------------------------------------------+
+//| Print periodic status update to Experts tab                      |
+//+------------------------------------------------------------------+
+void PrintStatusUpdate(int positions, string trend, double atr)
+{
+    // Hitung EA trades
+    double eaProfit = 0;
+    int eaBuyCount = 0;
+    int eaSellCount = 0;
+    
+    // Hitung Manual trades
+    double manualProfit = 0;
+    int manualBuyCount = 0;
+    int manualSellCount = 0;
+    int manualTotal = 0;
+    
+    for(int i = PositionsTotal() - 1; i >= 0; i--)
+    {
+        ulong ticket = PositionGetTicket(i);
+        if(PositionSelectByTicket(ticket))
+        {
+            if(PositionGetString(POSITION_SYMBOL) == _Symbol)
+            {
+                if(PositionGetInteger(POSITION_MAGIC) == MagicNumber)
+                {
+                    eaProfit += PositionGetDouble(POSITION_PROFIT);
+                    if(PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) eaBuyCount++;
+                    else eaSellCount++;
+                }
+                else if(PositionGetInteger(POSITION_MAGIC) == 0 && ManageManualTrades)
+                {
+                    manualTotal++;
+                    manualProfit += PositionGetDouble(POSITION_PROFIT);
+                    if(PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) manualBuyCount++;
+                    else manualSellCount++;
+                }
+            }
+        }
+    }
+    
+    double totalProfit = eaProfit + manualProfit;
+    
+    double currentPrice = (lastTick.bid + lastTick.ask) / 2;
+    long spreadPoints = SymbolInfoInteger(_Symbol, SYMBOL_SPREAD);
+    double spreadPips = PriceToPips(spreadPoints * _Point);
+    
+    int activeSR = 0;
+    int supportCount = 0;
+    int resistanceCount = 0;
+    double nearestSupport = 0;
+    double nearestResistance = 0;
+    double nearestSupportDist = 999999;
+    double nearestResistanceDist = 999999;
+    
+    for(int i = 0; i < ArraySize(srLevels); i++)
+    {
+        if(srLevels[i].isActive)
+        {
+            activeSR++;
+            if(srLevels[i].type == "SUPPORT")
+            {
+                supportCount++;
+                double dist = currentPrice - srLevels[i].price;
+                if(dist > 0 && dist < nearestSupportDist)
+                {
+                    nearestSupportDist = dist;
+                    nearestSupport = srLevels[i].price;
+                }
+            }
+            else
+            {
+                resistanceCount++;
+                double dist = srLevels[i].price - currentPrice;
+                if(dist > 0 && dist < nearestResistanceDist)
+                {
+                    nearestResistanceDist = dist;
+                    nearestResistance = srLevels[i].price;
+                }
+            }
+        }
+    }
+    
+    string profitStr = "";
+    if(totalProfit > 0) profitStr = "+$" + DoubleToString(totalProfit, 2);
+    else if(totalProfit < 0) profitStr = "-$" + DoubleToString(MathAbs(totalProfit), 2);
+    else profitStr = "$0.00";
+    
+    // Print status
+    Print("");
+    Print("═══════════════════════════════════════════════════════════════");
+    Print("⏰ ", TimeToString(TimeCurrent(), TIME_DATE|TIME_MINUTES|TIME_SECONDS), 
+          " | 🤖 EA RUNNING | ", _Symbol, " (", symbolType, ")");
+    Print("───────────────────────────────────────────────────────────────");
+    Print("💹 Price: ", DoubleToString(currentPrice, symbolDigits), 
+          " | Spread: ", DoubleToString(spreadPips, 1), " pips (Max: ", DoubleToString(adj_MaxSpread_Pips, 1), ")",
+          " | ATR: ", DoubleToString(atr, 2));
+    Print("📊 EA Trend: ", trend, // <<< PERBAIKAN: Ganti nama
+          " | Strategies: ", GetActiveStrategiesCount(), "/5");
+    
+    if(activeSR > 0)
+    {
+        Print("📍 S/R Levels: ", activeSR, " (Support: ", supportCount, " | Resistance: ", resistanceCount, ")");
+        if(nearestSupport > 0)
+        {
+            Print("   🟢 Nearest Support: ", DoubleToString(nearestSupport, symbolDigits),
+                  " (", DoubleToString(PriceToPips(nearestSupportDist), 1), " pips below)");
+        }
+        if(nearestResistance > 0)
+        {
+            Print("   🔴 Nearest Resistance: ", DoubleToString(nearestResistance, symbolDigits),
+                  " (", DoubleToString(PriceToPips(nearestResistanceDist), 1), " pips above)");
+        }
+    }
+    else
+    {
+        Print("📍 S/R Levels: None detected (scanning...)");
+    }
+    
+    // <<< PERBAIKAN: Tambahkan Dashboard Analisa Manual
+    string m1_trend = GetTrendString(hMA50_M1, PERIOD_M1);
+    string m5_trend = GetTrendString(hMA50_M5, PERIOD_M5);
+    string m15_trend = GetTrendString(hMA50_M15, PERIOD_M15);
+    string m30_trend = GetTrendString(hMA50_M30, PERIOD_M30);
+    string h1_trend = GetTrendString(hMA50_H1, PERIOD_H1);
+    
+    Print("🧭 MA50 Trend: [M1:", m1_trend, "] [M5:", m5_trend, "] [M15:", m15_trend, "] [M30:", m30_trend, "] [H1:", h1_trend, "]");
+    // <<< AKHIR PERBAIKAN
+    
+    if(positions > 0 || manualTotal > 0)
+    {
+        Print("💼 POSITIONS | Total Profit: ", profitStr);
+        Print("   EA Trades  : ", positions, " (BUY: ", eaBuyCount, ", SELL: ", eaSellCount, ")",
+              " | P/L: $", DoubleToString(eaProfit, 2));
+        Print("   Manual Trades: ", manualTotal, " (BUY: ", manualBuyCount, ", SELL: ", manualSellCount, ")",
+              " | P/L: $", DoubleToString(manualProfit, 2));
+    }
+    else
+    {
+        Print("💼 Positions: 0 | 🔍 Scanning for signals...");
+    }
+    
+    Print("═══════════════════════════════════════════════════════════════");
+    Print("");
+}
+
+//+------------------------------------------------------------------+
+//| Count active strategies                                          |
+//+------------------------------------------------------------------+
+int GetActiveStrategiesCount()
+{
+    int count = 0;
+    if(Enable_Breakout_Strategy) count++;
+    if(Enable_PriceAction_Strategy) count++;
+    if(Enable_Volume_Confirmation) count++;
+    if(Enable_MultiTimeframe_Filter) count++;
+    if(Enable_Trend_Filter) count++;
+    return count;
+}
+
+//+------------------------------------------------------------------+
+//| Auto-adjust settings based on symbol type                        |
+//+------------------------------------------------------------------+
+void AdjustSettingsForSymbol()
+{
+    // Default: Gunakan nilai dari Input user (cocok untuk Gold/Forex)
+    adj_SR_LookbackBars        = SR_LookbackBars;
+    adj_SR_TouchTolerance_Pips = SR_TouchTolerance_Pips;
+    adj_Breakout_ConfirmPips   = Breakout_ConfirmPips;
+    adj_Trend_Strength_Pips    = Trend_Strength_Pips;
+    adj_Manual_SL_Pips         = Manual_SL_Pips;
+    adj_Manual_TP_Pips         = Manual_TP_Pips;
+    adj_MaxSpread_Pips         = MaxSpread_Pips;
+    adj_TrailingActivationPips = TrailingActivationPips;
+    adj_TrailingStopPips       = TrailingStopPips;
+    adj_TrailingStepPips       = TrailingStepPips;
+    adj_BreakEvenActivation    = BreakEvenActivation;
+    adj_BreakEvenOffset        = BreakEvenOffset;
+    adj_SRZoneThickness_Pips   = SRZoneThickness_Pips;
+
+    // OVERRIDE KHUSUS BITCOIN
+    if(symbolType == "BITCOIN") {
+        Print("🔄 BITCOIN DETECTED: Switching to crypto-optimized settings...");
+        double btcMultiplier = (symbolDigits == 3) ? 10.0 : 1.0;
+        
+        adj_SR_TouchTolerance_Pips = (int)(500 * btcMultiplier);
+        adj_Breakout_ConfirmPips   = (int)(1000 * btcMultiplier);
+        adj_Trend_Strength_Pips    = (int)(2000 * btcMultiplier);
+        adj_Manual_SL_Pips         = (int)(15000 * btcMultiplier);
+        adj_Manual_TP_Pips         = (int)(30000 * btcMultiplier);
+        
+        string serverName = AccountInfoString(ACCOUNT_SERVER);
+        if(StringFind(serverName, "HFM") >= 0 && symbolDigits == 3) {
+             adj_MaxSpread_Pips = 70000;
+             Print("✅ HFM BTC profile loaded (Max Spread: 70000)");
+        } else {
+             adj_MaxSpread_Pips = (int)(5000 * btcMultiplier);
+             Print("✅ Standard BTC profile loaded (Max Spread: ", adj_MaxSpread_Pips, ")");
+        }
+        
+        adj_TrailingActivationPips = (int)(20000 * btcMultiplier);
+        adj_TrailingStopPips       = (int)(10000 * btcMultiplier); // $100 trailing
+        adj_TrailingStepPips       = (int)(5000 * btcMultiplier);
+        adj_BreakEvenActivation    = (int)(10000 * btcMultiplier); // $100 aktivasi
+
+        // <<< INI YANG PERLU ANDA UBAH
+        // Ganti angka 1000 di bawah ini sesuai keinginan Anda.
+        // 1000 = 10.000 pips ($10)
+        // 2000 = 20.000 pips ($20)
+        // 5000 = 50.000 pips ($50)
+        adj_BreakEvenOffset        = (int)(5000 * btcMultiplier); // Ganti 1000 ke nilai baru
+        
+        adj_SRZoneThickness_Pips   = (int)(500 * btcMultiplier);
+        
+        Print("✅ BTC Settings Loaded: Digits=", symbolDigits, ", Multiplier=", btcMultiplier);
+        Print("   Trailing Stop Pips = ", adj_TrailingStopPips, " (=$", DoubleToString(adj_TrailingStopPips * pipValue, 2), ")" );
+        // <<< PERBAIKAN: Menambahkan log untuk BreakEven Offset
+        Print("   BreakEven Offset = ", adj_BreakEvenOffset, " (=$", DoubleToString(adj_BreakEvenOffset * pipValue, 2), ")" );
+    }
+}
++------------------------------------------------------------------+
